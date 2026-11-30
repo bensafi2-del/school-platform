@@ -1,7 +1,6 @@
 // Smart grade import UI and review flow.
 // This module intentionally keeps OCR files in the browser until upload; the service is configured separately.
 S.gradeImport = {
-  serviceUrl: '',
   processing: false,
   rows: [],
   documents: [],
@@ -9,13 +8,9 @@ S.gradeImport = {
   groupId: '',
   subjectId: '',
   status: '',
-  errors: []
+  errors: [],
+  progress: 0
 };
-try {
-  const savedImportUrl = localStorage.getItem('tmv_grade_import_url');
-  if (savedImportUrl) S.gradeImport.serviceUrl = savedImportUrl;
-} catch (e) {}
-
 function gradeImportSelection() {
   if (S.role === 'teacher') {
     const select = $('gi_assign');
@@ -77,47 +72,361 @@ function gradeImportHtml() {
   a.documents.forEach(d => {
     const c = d.classification || {};
     summaries += '<div class="notice"><span><b>' + esc(d.filename) + '</b> — ' +
-      (c.is_grade_sheet ? 'مؤشرات كشف نقاط' : 'لم يُؤكد أنه كشف نقاط') +
-      ' · ثقة ' + Math.round((c.confidence || 0) * 100) + '%<br>' +
+      (c.is_grade_sheet ? 'مؤشرات كشف نقاط' : 'تعذر تأكيد أنه كشف نقاط') +
+      ' · مؤشر مبدئي ' + Math.round((c.confidence || 0) * 100) + '%<br>' +
       esc((c.reasons || []).join(' ')) + '</span></div>';
   });
   const status = a.status ? '<div class="notice">' + esc(a.status) + '</div>' : '';
   const errors = a.errors.length ? '<div class="warnbox">' + a.errors.map(esc).join('<br>') + '</div>' : '';
   const rows = a.rows.length ? gradeImportRowsHtml() :
-    '<div class="empty"><b>لم تُحلل ملفات بعد</b>ارفع كشف نقاط أو التقط صورة له، ثم ابدأ التحليل.</div>';
+    '<div class="empty"><b>لم تُحلل صور بعد</b>التقط صورة واضحة لكشف النقاط أو اختر صورة من جهازك.</div>';
   const requiresDocumentConfirmation = a.documents.some(d =>
     !d.classification || !d.classification.is_grade_sheet || d.classification.review_required
   );
   const documentConfirmation = requiresDocumentConfirmation && a.rows.length
-    ? '<div class="warnbox"><label class="row"><input id="gi_confirm_document" class="gi-check" type="checkbox">أؤكد بعد مراجعة المستند أنه كشف علامات صالح للاستيراد، رغم انخفاض مؤشرات التصنيف.</label></div>'
+    ? '<div class="warnbox"><label class="row"><input id="gi_confirm_document" class="gi-check" type="checkbox">راجعت الصورة وأؤكد أنها كشف علامات صالح للاستيراد.</label></div>'
     : '';
 
-  return '<div class="card"><h3>' + ic('file') + 'استيراد العلامات من صورة أو ملف</h3>' +
-    '<p class="note">ارفع صورًا من الهاتف أو ملفات PDF وExcel وWord. تُعتمد حاليًا الحقول الأربعة الموجودة في نظامك: التقويم المستمر والفرض الأول والثاني والاختبار؛ أما المعدلات والأعمدة الإضافية فلا تُحفظ كحقول مستقلة. لن تُحفظ أي علامة قبل اعتمادك.</p>' +
-    '<div class="gi-controls">' + choose +
-    '<label class="f">عنوان خدمة المعالجة (API)<input id="gi_service" type="url" value="' + esc(a.serviceUrl) +
-    '" placeholder="https://your-service.run.app" onchange="setGradeImportUrl(this.value)"></label></div>' +
+  return '<div class="card"><h3>' + ic('camera') + 'استيراد العلامات بالتصوير</h3>' +
+    '<p class="note">اختر الفوج والمادة، ثم صوّر كشف النقاط أو ارفع صورة له. تتم قراءة الصورة داخل المتصفح على جهازك؛ لا تُرفع صورة التلاميذ إلى خادم OCR. في أول استعمال يحتاج الجهاز إلى تنزيل محرك القراءة ونماذج العربية والفرنسية والإنجليزية.</p>' +
+    '<div class="gi-controls">' + choose + '</div>' +
     '<div class="gi-drop" style="margin-top:14px"><div class="gi-controls">' +
-    '<label class="f">اختيار ملفات متعددة<input id="gi_files" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.pdf,.xlsx,.xls,.docx,image/*,application/pdf"></label>' +
-    '<label class="f">التقاط صور بالكاميرا<input id="gi_camera" type="file" accept="image/*" capture="environment" multiple></label></div>' +
-    '<p class="note">الصيغ المدعومة: JPG/PNG/WebP/TIFF وPDF وXLS/XLSX وDOCX. حد الخدمة الافتراضي 15 ميغابايت للملف الواحد.</p>' +
+    '<label class="f">التقاط صورة بالكاميرا<input id="gi_camera" type="file" accept="image/*" capture="environment" multiple></label>' +
+    '<label class="f">اختيار صور من الجهاز<input id="gi_files" type="file" accept="image/*" multiple></label></div>' +
+    '<p class="note">يدعم هذا المسار الصور JPG وPNG وWebP وغيرها من صور الهاتف. ارفع صورة مستقيمة وواضحة، مع ظهور الجدول كاملًا. ملفات PDF وWord وExcel ليست ضمن مسار المعالجة المحلي الحالي.</p>' +
+    '<div id="gi_progress_wrap" class="' + (a.processing ? '' : 'hidden') + '" style="margin-top:10px"><div id="gi_progress_text" class="note">' + esc(a.status || 'جارٍ تجهيز محرك القراءة…') + '</div><progress id="gi_progress_bar" max="100" value="' + Number(a.progress || 0) + '" style="width:100%"></progress></div>' +
     '<button class="btn" style="margin-top:8px" onclick="previewGradeImport()" ' + (a.processing ? 'disabled' : '') + '>' +
-    (a.processing ? 'جارٍ تحليل الملفات…' : 'تحليل الملفات وعرض المعاينة') + '</button></div>' + status + errors + summaries + '</div>' +
+    (a.processing ? 'جارٍ قراءة الصور على جهازك…' : 'قراءة الصور وعرض المعاينة') + '</button></div>' + status + errors + summaries + '</div>' +
     '<div class="card"><div class="row sb"><h3>' + ic('edit') + 'مراجعة العلامات المستخرجة</h3><div class="row">' +
     '<span class="tag">' + a.rows.length + ' صف</span><button class="btn gold sm" onclick="commitGradeImport()" ' +
     (a.processing || !a.rows.length ? 'disabled' : '') + '>اعتماد وحفظ المحدد</button></div></div>' +
-    (a.rows.length ? '<div class="notice">اختر التلميذ لكل صف، راجع الأرقام ومصدرها، ثم علّم الصفوف التي توافق على حفظها. لن يتم الحفظ تلقائيًا. قد يتم حفظ الصفوف السابقة إذا تعذر حفظ صف لاحق لأن النظام الحالي يحفظ كل حقل باستدعاء مستقل.</div>' : '') +
+    (a.rows.length ? '<div class="notice">طابق كل صف مع التلميذ الصحيح، راجع العلامات ومصدرها، ثم حدد الصفوف التي توافق على حفظها. لا يُحفظ شيء تلقائيًا. قد يتم حفظ الصفوف السابقة إذا تعذر حفظ صف لاحق لأن النظام الحالي يحفظ كل حقل باستدعاء مستقل.</div>' : '') +
     documentConfirmation + '<div class="gi-preview">' + rows + '</div></div>';
 }
 
-function setGradeImportUrl(value) {
-  const url = String(value || '').trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/[^/]+/i.test(url)) return say('أدخل عنوان خدمة صحيحًا يبدأ بـ http:// أو https://.', false);
-  S.gradeImport.serviceUrl = url;
-  try { localStorage.setItem('tmv_grade_import_url', url); } catch (e) {}
-  say('تم حفظ عنوان خدمة المعالجة على هذا الجهاز.');
+function giNormalizeDigits(value) {
+  return String(value == null ? '' : value)
+    .replace(/[٠-٩]/g, digit => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[۰-۹]/g, digit => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/[٫٬،]/g, '.');
 }
 
+function giNormalizeText(value) {
+  return String(value || '').normalize('NFKD').toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/ـ/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/[ى]/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim().replace(/\s+/g, ' ');
+}
+
+function giFieldHits(text) {
+  const value = giNormalizeText(text);
+  const patterns = {
+    cc: ['التقويم المستمر', 'المراقبه المستمره', 'مراقبه مستمره', 'controle continu', 'continuous assessment'],
+    f1: ['الفرض الاول', 'الفرض 1', 'فرض 1', 'devoir 1', '1er devoir', 'premier devoir', 'controle 1'],
+    f2: ['الفرض الثاني', 'الفرض 2', 'فرض 2', 'devoir 2', '2eme devoir', 'deuxieme devoir', 'controle 2'],
+    ex: ['الاختبار', 'الامتحان', 'اختبار', 'امتحان', 'examen', 'epreuve', 'composition', 'test final']
+  };
+  const hits = [];
+  Object.keys(patterns).forEach(field => {
+    const positions = patterns[field].map(term => value.indexOf(giNormalizeText(term))).filter(n => n >= 0);
+    const abbreviation = new RegExp('(^| )' + field + '( |$)').exec(value);
+    if (positions.length || abbreviation) hits.push({field, index: positions.length ? Math.min(...positions) : abbreviation.index});
+  });
+  return hits.sort((a, b) => a.index - b.index).map(hit => hit.field);
+}
+
+function giExtractNumbers(line) {
+  const normalized = giNormalizeDigits(line);
+  const matches = normalized.match(/\d{1,2}(?:[.,]\d{1,2})?/g) || [];
+  return matches.map(token => Number(token.replace(',', '.'))).filter(n => Number.isFinite(n) && n >= 0 && n <= 20);
+}
+
+function giParseOcrText(text, filename, imageConfidence) {
+  const lines = String(text || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const headerStart = lines.findIndex(line => giFieldHits(line).length > 0);
+  const fields = [];
+  let headerEnd = -1;
+  if (headerStart >= 0) {
+    for (let i = headerStart; i < Math.min(lines.length, headerStart + 8); i++) {
+      const hits = giFieldHits(lines[i]);
+      if (hits.length) {
+        hits.forEach(field => { if (!fields.includes(field)) fields.push(field); });
+        headerEnd = i;
+      } else if (headerEnd >= 0 && giExtractNumbers(lines[i]).length >= 2) {
+        break;
+      }
+    }
+  }
+
+  const rows = [];
+  const startAt = headerEnd >= 0 ? headerEnd + 1 : 0;
+  for (let i = startAt; i < lines.length; i++) {
+    const line = lines[i];
+    if (headerEnd < 0 && giFieldHits(line).length) continue;
+    const originalValues = giExtractNumbers(line);
+    if (originalValues.length < 2) continue;
+
+    const grades = {cc:null, f1:null, f2:null, ex:null};
+    const values = originalValues.slice();
+    let listNumber = null;
+    if (fields.length && values.length > fields.length) {
+      const first = values[0];
+      if (Number.isInteger(first) && first >= 1 && first <= 200) {
+        listNumber = first;
+        values.shift();
+      }
+      if (values.length > fields.length) values.splice(0, values.length - fields.length);
+    } else if (!fields.length && values.length >= 3) {
+      const first = values[0];
+      if (Number.isInteger(first) && first >= 1 && first <= 200) listNumber = first;
+    }
+
+    if (fields.length) {
+      const selected = values.slice(-fields.length);
+      fields.forEach((field, index) => {
+        const value = selected[index];
+        if (Number.isFinite(value) && value >= 0 && value <= 20) grades[field] = value;
+      });
+    }
+
+    const rawName = giNormalizeDigits(line)
+      .replace(/\d{1,2}(?:[.,]\d{1,2})?/g, ' ')
+      .replace(/[|:;،؛._-]+/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (!rawName && listNumber == null) continue;
+    const warnings = [];
+    if (!fields.length) warnings.push('لم تُكتشف عناوين الأعمدة؛ أدخل العلامات يدويًا بعد اختيار التلميذ.');
+    else if (fields.some(field => grades[field] == null)) warnings.push('لم تُقرأ كل العلامات في هذا الصف؛ راجع الصورة وأكمل القيم يدويًا.');
+    rows.push({
+      rawName,
+      listNumber,
+      grades,
+      sources:Object.fromEntries((fields.length ? fields : ['cc','f1','f2','ex']).map(field => [field, {
+        file:filename, type:'browser_ocr', page:1, line:i + 1
+      }])),
+      confidence:Number.isFinite(imageConfidence) && imageConfidence > 0 ? Math.min(0.99, imageConfidence / 100) : 0.45,
+      source:{file:filename, type:'browser_ocr', page:1, line:i + 1},
+      warnings,
+      matchReasons:[],
+      matchStatus:'unmatched',
+      studentId:'',
+      selected:false
+    });
+  }
+
+  const classificationScore = fields.length
+    ? Math.min(0.92, 0.35 + fields.length * 0.12 + (rows.length ? 0.18 : 0))
+    : 0.22;
+  return {
+    rows,
+    fields,
+    text:lines.join('\n'),
+    classification:{
+      is_grade_sheet:rows.length > 0 && fields.length > 0,
+      confidence:classificationScore,
+      review_required:true,
+      reasons:fields.length
+        ? ['تم التعرف على بعض عناوين العلامات؛ راجع ترتيب الأعمدة والقيم يدويًا.']
+        : ['لم يتم التعرف على عناوين الأعمدة؛ أُنشئت صفوف للمراجعة اليدوية فقط.']
+    }
+  };
+}
+
+function giMatchRows(rows, roster) {
+  const norm = value => giNormalizeText(value);
+  rows.forEach(row => {
+    const name = norm(row.rawName);
+    const byName = name ? roster.filter(student => {
+      const first = student.first || '';
+      const last = student.last || '';
+      return norm(first + ' ' + last) === name || norm(last + ' ' + first) === name;
+    }) : [];
+    const byNumber = row.listNumber == null ? [] : roster.filter(student => Number(student.no) === Number(row.listNumber));
+    if (name && row.listNumber != null) {
+      const intersection = byName.filter(student => byNumber.some(numberStudent => numberStudent.id === student.id));
+      if (intersection.length === 1) {
+        row.studentId = intersection[0].id;
+        row.matchStatus = 'exact_name_and_number';
+      } else {
+        row.matchStatus = byName.length || byNumber.length ? 'conflict' : 'unmatched';
+        row.matchReasons.push('لم تتطابق هوية الاسم ورقم الترتيب بشكل فريد؛ اختر التلميذ يدويًا.');
+      }
+    } else if (name && byName.length === 1 && row.listNumber == null) {
+      row.studentId = byName[0].id;
+      row.matchStatus = 'exact_name';
+    } else {
+      row.matchStatus = 'needs_review';
+      row.matchReasons.push('تحتاج مطابقة هذا الصف يدويًا مع قائمة التلاميذ.');
+    }
+  });
+}
+
+function giSetProgress(message, percent) {
+  const text = document.getElementById('gi_progress_text');
+  const bar = document.getElementById('gi_progress_bar');
+  if (text && message) text.textContent = message;
+  if (bar && Number.isFinite(percent)) bar.value = Math.max(0, Math.min(100, percent));
+}
+
+function giLoadTesseract() {
+  if (window.Tesseract && window.Tesseract.createWorker) return Promise.resolve(window.Tesseract);
+  if (window.__tmvTesseractPromise) return window.__tmvTesseractPromise;
+  window.__tmvTesseractPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+    script.async = true;
+    script.onload = () => window.Tesseract && window.Tesseract.createWorker
+      ? resolve(window.Tesseract)
+      : reject(new Error('تعذر تحميل محرك قراءة الصور.'));
+    script.onerror = () => reject(new Error('تعذر تحميل محرك القراءة من شبكة الإنترنت. تحقق من الاتصال ثم أعد المحاولة.'));
+    document.head.appendChild(script);
+  }).catch(error => {
+    window.__tmvTesseractPromise = null;
+    throw error;
+  });
+  return window.__tmvTesseractPromise;
+}
+
+function giPrepareImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const longest = Math.max(image.naturalWidth, image.naturalHeight);
+        const scale = Math.min(1.5, 2600 / longest);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const ctx = canvas.getContext('2d', {willReadFrequently:false});
+        if (!ctx) throw new Error('تعذر تجهيز الصورة على هذا الجهاز.');
+        ctx.filter = 'grayscale(1) contrast(1.12)';
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        ctx.filter = 'none';
+        URL.revokeObjectURL(url);
+        resolve(canvas);
+      } catch (error) {
+        URL.revokeObjectURL(url);
+        reject(error);
+      }
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('تعذر فتح الصورة ' + file.name + '.'));
+    };
+    image.src = url;
+  });
+}
+
+async function previewGradeImport() {
+  const selection = gradeImportSelection();
+  if (!selection) return say('اختر المؤسسة والفوج والمادة أو تعيين الأستاذ أولًا.', false);
+  const chosen = [
+    ...Array.from(($('gi_files') && $('gi_files').files) || []),
+    ...Array.from(($('gi_camera') && $('gi_camera').files) || [])
+  ];
+  if (!chosen.length) return say('التقط صورة أو اختر صورة أولًا.', false);
+  if (chosen.length > 5) return say('الحد الأقصى خمس صور في المرة الواحدة.', false);
+  if (chosen.some(file => !String(file.type || '').startsWith('image/')))
+    return say('هذا المسار يعالج الصور فقط. اختر صورة JPG أو PNG أو صورة من الكاميرا.', false);
+  if (chosen.some(file => file.size > 15 * 1024 * 1024))
+    return say('حجم الصورة الواحدة يجب ألا يتجاوز 15 ميغابايت.', false);
+  if (chosen.reduce((sum, file) => sum + file.size, 0) > 30 * 1024 * 1024)
+    return say('مجموع الصور يجب ألا يتجاوز 30 ميغابايت.', false);
+
+  S.gradeImport.processing = true;
+  S.gradeImport.errors = [];
+  S.gradeImport.rows = [];
+  S.gradeImport.documents = [];
+  S.gradeImport.status = 'جارٍ تجهيز محرك القراءة على جهازك…';
+  S.gradeImport.progress = 0;
+  render();
+
+  let worker = null;
+  try {
+    const T = await giLoadTesseract();
+    worker = await T.createWorker('ara+fra+eng', 1, {
+      workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/worker.min.js',
+      langPath:'https://tessdata.projectnaptha.com/4.0.0',
+      logger:message => {
+        const label = ({
+          'loading tesseract core':'تحميل محرك القراءة',
+          'initializing tesseract':'تهيئة محرك القراءة',
+          'loading language traineddata':'تحميل نماذج اللغات',
+          'initializing api':'تهيئة العربية والفرنسية والإنجليزية',
+          'recognizing text':'قراءة النص من الصورة'
+        })[message.status] || 'معالجة الصورة';
+        const percent = Math.round((Number(message.progress) || 0) * 100);
+        giSetProgress(label + (Number.isFinite(percent) ? ' — ' + percent + '%' : ''), percent);
+      }
+    });
+    await worker.setParameters({preserve_interword_spaces:'1', tessedit_pageseg_mode:'6'});
+
+    let roster = [];
+    if (S.role === 'teacher') {
+      const result = await sb.rpc('teacher_group_roster', {p_group:selection.groupId});
+      if (result.error) throw new Error('تعذر تحميل قائمة التلاميذ: ' + result.error.message);
+      roster = rowsOf(result.data).map(student => ({
+        id:student.r_student, no:student.r_no, first:student.r_first, last:student.r_last
+      }));
+    } else {
+      roster = gradeImportRoster(selection.groupId);
+    }
+    S.gradeImport.roster = roster.map(student => ({
+      r_student:student.id, r_no:student.no, r_first:student.first, r_last:student.last
+    }));
+    S.gradeImport.groupId = selection.groupId;
+    S.gradeImport.subjectId = selection.subjectId;
+
+    const allRows = [];
+    for (let index = 0; index < chosen.length; index++) {
+      const file = chosen[index];
+      S.gradeImport.status = 'قراءة الصورة ' + (index + 1) + ' من ' + chosen.length + ': ' + file.name;
+      giSetProgress(S.gradeImport.status, 0);
+      const canvas = await giPrepareImage(file);
+      const result = await worker.recognize(canvas);
+      const parsed = giParseOcrText(result.data.text || '', file.name, result.data.confidence);
+      giMatchRows(parsed.rows, roster);
+      allRows.push(...parsed.rows);
+      S.gradeImport.documents.push({
+        filename:file.name,
+        classification:parsed.classification,
+        warnings:parsed.rows.flatMap(row => row.warnings)
+      });
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+
+    S.gradeImport.rows = allRows;
+    if (S.role === 'teacher') {
+      S.ta.key = selection.groupId + '|' + selection.subjectId;
+      S.ta.roster = roster.map(student => ({
+        r_student:student.id, r_no:student.no, r_first:student.first, r_last:student.last
+      }));
+      const old = await sb.rpc('teacher_group_grades', {p_group:selection.groupId, p_subject:selection.subjectId});
+      if (old.error) throw new Error('تعذر قراءة العلامات الحالية للمقارنة: ' + old.error.message);
+      S.ta.grades = {};
+      rowsOf(old.data).forEach(x => {
+        S.ta.grades[x.g_student] = {cc:n(x.g_cc), f1:n(x.g_f1), f2:n(x.g_f2), ex:n(x.g_ex), note:x.g_note || ''};
+      });
+    }
+    S.gradeImport.status = 'اكتملت القراءة داخل جهازك: ' + chosen.length + ' صورة و' + allRows.length + ' صفًا مرشحًا. لم تُرفع الصور ولم تُحفظ أي علامة.';
+    if (!allRows.length) S.gradeImport.errors.push('لم تُستخرج صفوف واضحة. جرّب تصوير الورقة كاملة بإضاءة جيدة، أو أدخل العلامات يدويًا.');
+  } catch (error) {
+    S.gradeImport.status = '';
+    S.gradeImport.errors = [error.message || String(error)];
+  } finally {
+    if (worker) {
+      try { await worker.terminate(); } catch (error) {}
+    }
+    S.gradeImport.processing = false;
+    render();
+  }
+}
 function gradeImportRowsHtml() {
   const rows = S.gradeImport.rows;
   const selection = gradeImportSelection();
@@ -171,88 +480,6 @@ function giSetGrade(index, field, value) {
   row.grades[field] = Number.isFinite(number) ? number : value;
 }
 
-async function previewGradeImport() {
-  const selection = gradeImportSelection();
-  if (!selection) return say('اختر المؤسسة والفوج والمادة أو تعيين الأستاذ أولًا.', false);
-  const base = String(S.gradeImport.serviceUrl || ($('gi_service') && $('gi_service').value) || '').trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/[^/]+/i.test(base)) return say('أدخل عنوان خدمة المعالجة أولًا.', false);
-  const chosen = Array.from(($('gi_files') && $('gi_files').files) || []);
-  const cameraFiles = Array.from(($('gi_camera') && $('gi_camera').files) || []);
-  chosen.push(...cameraFiles);
-  if (!chosen.length) return say('اختر ملفًا أو التقط صورة أولًا.', false);
-  if (chosen.length > 8) return say('الحد الأقصى 8 ملفات في الطلب.', false);
-
-  S.gradeImport.serviceUrl = base;
-  S.gradeImport.processing = true;
-  S.gradeImport.errors = [];
-  S.gradeImport.status = 'يجري التحقق من الجلسة وتحليل المستندات…';
-  render();
-  try {
-    const session = await sb.auth.getSession();
-    if (session.error || !session.data || !session.data.session || !session.data.session.access_token)
-      throw new Error('انتهت الجلسة؛ سجّل الدخول من جديد.');
-    const body = new FormData();
-    body.append('school_id', selection.schoolId);
-    body.append('group_id', selection.groupId);
-    body.append('subject_id', selection.subjectId);
-    chosen.forEach(f => body.append('files', f, f.name));
-    const response = await fetch(base + '/api/v1/grade-import/preview', {
-      method: 'POST',
-      headers: {Authorization:'Bearer ' + session.data.session.access_token},
-      body
-    });
-    let result = {};
-    try { result = await response.json(); } catch (e) {}
-    if (!response.ok) throw new Error(result.detail || 'فشل تحليل الملفات (' + response.status + ').');
-
-    S.gradeImport.documents = result.documents || [];
-    S.gradeImport.groupId = selection.groupId;
-    S.gradeImport.subjectId = selection.subjectId;
-    S.gradeImport.roster = result.students || [];
-    S.gradeImport.rows = (result.rows || []).map(r => ({
-      rawName:r.raw_name || '',
-      listNumber:r.list_number == null ? null : r.list_number,
-      grades:{
-        cc:r.grades && r.grades.cc != null ? r.grades.cc : null,
-        f1:r.grades && r.grades.f1 != null ? r.grades.f1 : null,
-        f2:r.grades && r.grades.f2 != null ? r.grades.f2 : null,
-        ex:r.grades && r.grades.ex != null ? r.grades.ex : null
-      },
-      sources:r.sources || {},
-      confidence:Number(r.confidence || 0),
-      source:r.source || {},
-      warnings:r.warnings || [],
-      matchReasons:r.match_reasons || [],
-      matchStatus:r.match_status || 'unmatched',
-      studentId:r.suggested_student_id || '',
-      selected:false
-    }));
-    if (S.role === 'teacher') {
-      S.ta.key = selection.groupId + '|' + selection.subjectId;
-      S.ta.roster = S.gradeImport.roster.map(s => ({
-        r_student:s.r_student || s.student_id,
-        r_no:s.r_no || s.list_number,
-        r_first:s.r_first || s.first_name,
-        r_last:s.r_last || s.last_name
-      }));
-      const old = await sb.rpc('teacher_group_grades', {p_group:selection.groupId, p_subject:selection.subjectId});
-      if (old.error) throw new Error('تعذر قراءة العلامات الحالية للمقارنة: ' + old.error.message);
-      S.ta.grades = {};
-      rowsOf(old.data).forEach(x => {
-        S.ta.grades[x.g_student] = {cc:n(x.g_cc), f1:n(x.g_f1), f2:n(x.g_f2), ex:n(x.g_ex), note:x.g_note || ''};
-      });
-    }
-    S.gradeImport.status = 'اكتمل التحليل: ' + (result.document_count || 0) +
-      ' مستند، ' + (result.row_count || 0) + ' صف. لم تُحفظ أي علامة.';
-    if (!S.gradeImport.rows.length) S.gradeImport.errors.push('لم تُستخرج صفوف علامات قابلة للمراجعة. جرّب ملف Excel منظمًا أو صورة أوضح.');
-  } catch (error) {
-    S.gradeImport.status = '';
-    S.gradeImport.errors = [error.message || String(error)];
-  } finally {
-    S.gradeImport.processing = false;
-    render();
-  }
-}
 
 async function commitGradeImport() {
   const rows = S.gradeImport.rows.filter(r => r.selected);
