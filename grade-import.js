@@ -87,7 +87,7 @@ function gradeImportHtml() {
     ? '<div class="warnbox"><label class="row"><input id="gi_confirm_document" class="gi-check" type="checkbox">راجعت الصورة وأؤكد أنها كشف علامات صالح للاستيراد.</label></div>'
     : '';
 
-  return '<div class="card"><h3>' + ic('camera') + 'استيراد العلامات بالتصوير</h3>' +
+  return '<div class="card"><h3>' + ic('file') + 'استيراد العلامات بالتصوير</h3>' +
     '<p class="note">اختر الفوج والمادة، ثم صوّر كشف النقاط أو ارفع صورة له. تتم قراءة الصورة داخل المتصفح على جهازك؛ لا تُرفع صورة التلاميذ إلى خادم OCR. في أول استعمال يحتاج الجهاز إلى تنزيل محرك القراءة ونماذج العربية والفرنسية والإنجليزية.</p>' +
     '<div class="gi-controls">' + choose + '</div>' +
     '<div class="gi-drop" style="margin-top:14px"><div class="gi-controls">' +
