@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - feature/smart-grade-import
+      - feature/browser-local-ocr
+      - main
     paths:
       - "grade-import.js"
       - "ocr-service/**"
