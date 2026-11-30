@@ -141,7 +141,7 @@ function giFieldHits(text) {
 
 function giExtractNumbers(line) {
   const normalized = giNormalizeDigits(line);
-  const matches = normalized.match(/\d{1,2}(?:[.,]\d{1,2})?/g) || [];
+  const matches = normalized.match(/\d{1,3}(?:[.,]\d{1,2})?/g) || [];
   return matches.map(token => Number(token.replace(',', '.'))).filter(n => Number.isFinite(n) && n >= 0 && n <= 20);
 }
 
@@ -194,7 +194,7 @@ function giParseOcrText(text, filename, imageConfidence) {
     }
 
     const rawName = giNormalizeDigits(line)
-      .replace(/\d{1,2}(?:[.,]\d{1,2})?/g, ' ')
+      .replace(/\d{1,3}(?:[.,]\d{1,2})?/g, ' ')
       .replace(/[|:;،؛._-]+/g, ' ')
       .replace(/\s+/g, ' ').trim();
     if (!rawName && listNumber == null) continue;
