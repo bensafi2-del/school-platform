@@ -1,7 +1,7 @@
 // Smart grade import UI and review flow.
 // This module intentionally keeps OCR files in the browser until upload; the service is configured separately.
 S.gradeImport = {
-  serviceUrl: 'http://localhost:8080',
+  serviceUrl: '',
   processing: false,
   rows: [],
   documents: [],
@@ -96,7 +96,7 @@ function gradeImportHtml() {
     '<p class="note">ارفع صورًا من الهاتف أو ملفات PDF وExcel وWord. تُعتمد حاليًا الحقول الأربعة الموجودة في نظامك: التقويم المستمر والفرض الأول والثاني والاختبار؛ أما المعدلات والأعمدة الإضافية فلا تُحفظ كحقول مستقلة. لن تُحفظ أي علامة قبل اعتمادك.</p>' +
     '<div class="gi-controls">' + choose +
     '<label class="f">عنوان خدمة المعالجة (API)<input id="gi_service" type="url" value="' + esc(a.serviceUrl) +
-    '" placeholder="http://localhost:8080" onchange="setGradeImportUrl(this.value)"></label></div>' +
+    '" placeholder="https://your-service.run.app" onchange="setGradeImportUrl(this.value)"></label></div>' +
     '<div class="gi-drop" style="margin-top:14px"><div class="gi-controls">' +
     '<label class="f">اختيار ملفات متعددة<input id="gi_files" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.pdf,.xlsx,.xls,.docx,image/*,application/pdf"></label>' +
     '<label class="f">التقاط صور بالكاميرا<input id="gi_camera" type="file" accept="image/*" capture="environment" multiple></label></div>' +
