@@ -679,6 +679,7 @@ function studentsHtml(){
   return `<div class="card">${gchips()}<h3>${ic('plus')}إضافة تلميذ إلى الفوج ${esc(g.name)}</h3>
    <div class="fgrid"><label class="f">الاسم<input id="stFirst"></label><label class="f">اللقب<input id="stLast"></label><label class="f">تاريخ الميلاد<input id="stBirth" type="date"></label><label class="f">الجنس<select id="stSex"><option>ذكر</option><option>أنثى</option></select></label></div>
    <button class="btn" style="margin-top:12px" onclick="addStudent()">${ic('plus')}إضافة تلميذ</button></div>
+  ${studentListImportHtml()}
   <div class="card"><div class="row sb" style="margin-bottom:12px"><input id="stSearch" style="flex:1;min-width:200px" placeholder="بحث بالاسم أو اللقب أو الرقم في كل الأفواج" value="${esc(S.q)}" oninput="S.q=this.value;$('stTable').innerHTML=studentsTable()"><label class="row note"><input type="checkbox" style="width:auto" ${S.arch?'checked':''} onchange="S.arch=this.checked;$('stTable').innerHTML=studentsTable()">عرض المؤرشفين</label></div><p class="note">اضغط على اسم التلميذ لفتح صفحته الكاملة.</p><div id="stTable">${studentsTable()}</div></div>`;
 }
 function studentsTable(){
@@ -1261,5 +1262,6 @@ async function adminSetActive(uid,active){
 
 </script>
 <script src="grade-import.js"></script>
+<script src="students-import.js"></script>
 </body>
 </html>
