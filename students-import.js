@@ -118,38 +118,80 @@ async function siPdfCanvases(file){
   return out;
 }
 function siOcrRows(data,filename,page){
-  const words=(data.words||[]).filter(w=>String(w.text||'').trim()&&(!Number.isFinite(w.confidence)||w.confidence>8)&&w.bbox);
-  const median=a=>{if(!a.length)return 18;const s=a.slice().sort((x,y)=>x-y);return s[Math.floor(s.length/2)];};
-  const lineH=median(words.map(w=>Math.max(8,w.bbox.y1-w.bbox.y0))),lines=[];
-  words.slice().sort((a,b)=>((a.bbox.y0+a.bbox.y1)-(b.bbox.y0+b.bbox.y1))||b.bbox.x0-a.bbox.x0).forEach(w=>{
-    const y=(w.bbox.y0+w.bbox.y1)/2;let line=lines.filter(l=>Math.abs(l.y-y)<lineH*1.15).sort((a,b)=>Math.abs(a.y-y)-Math.abs(b.y-y))[0];
-    if(!line){line={y,words:[]};lines.push(line);}line.words.push(w);line.y=line.words.reduce((n,q)=>n+(q.bbox.y0+q.bbox.y1)/2,0)/line.words.length;
+  // Prefer Tesseract's own line segmentation; do not merge words from adjacent rows.
+  const clean=w=>String(w.text||'').trim()&&(!Number.isFinite(w.confidence)||w.confidence>12)&&w.bbox;
+  const raw=(data.lines||[]).filter(l=>l.words&&l.words.some(clean)).map(l=>({words:l.words.filter(clean),bbox:l.bbox}));
+  let lines=raw;
+  if(!lines.length){
+    const words=(data.words||[]).filter(clean);
+    const med=arr=>{const a=arr.slice().sort((x,y)=>x-y);return a[Math.floor(a.length/2)]||18;};
+    const h=med(words.map(w=>Math.max(8,w.bbox.y1-w.bbox.y0)));
+    lines=[];
+    words.sort((a,b)=>((a.bbox.y0+a.bbox.y1)-(b.bbox.y0+b.bbox.y1))).forEach(w=>{
+      const y=(w.bbox.y0+w.bbox.y1)/2;
+      let l=lines.filter(q=>Math.abs(q.y-y)<h*.55).sort((a,b)=>Math.abs(a.y-y)-Math.abs(b.y-y))[0];
+      if(!l){l={y,words:[]};lines.push(l);}l.words.push(w);l.y=l.words.reduce((n,z)=>n+(z.bbox.y0+z.bbox.y1)/2,0)/l.words.length;
+    });
+  }
+  lines.sort((a,b)=>(a.bbox?.y0??a.y??0)-(b.bbox?.y0??b.y??0));
+  const center=w=>(w.bbox.x0+w.bbox.x1)/2;
+  const norm=w=>siNorm(w.text);
+  const header=lines.find(l=>{
+    const t=l.words.map(norm).join(' ');
+    return /اللقب|الاسم العائلي|surname|nom/.test(t)&&/الاسم|الاسم الشخصي|prenom|prénom|first/.test(t);
   });
-  lines.sort((a,b)=>a.y-b.y);
-  const header=lines.find(l=>l.words.some(w=>/اللقب|surname|nom/i.test(w.text))&&l.words.some(w=>/الاسم|prenom|prénom|first/i.test(w.text)));
   let lastX=null,firstX=null;
-  if(header)header.words.forEach(w=>{const t=siNorm(w.text),x=(w.bbox.x0+w.bbox.x1)/2;if(/اللقب|surname|nom/.test(t))lastX=x;if(/الاسم|prenom|first/.test(t))firstX=x;});
-  const result=[];
+  if(header){
+    header.words.forEach(w=>{
+      const t=norm(w);
+      if(/اللقب|surname|nom/.test(t))lastX=center(w);
+      if(/الاسم|prenom|prénom|first/.test(t))firstX=center(w);
+    });
+  }
+  // When headers are absent, infer two stable text columns from the page-wide x positions.
+  if(lastX===null||firstX===null){
+    const candidates=lines.filter(l=>l!==header).flatMap(l=>l.words).filter(w=>!/^\d{1,4}$/.test(String(w.text).trim()));
+    const xs=candidates.map(center).sort((a,b)=>a-b);
+    let gap=0,cut=-1;
+    for(let i=1;i<xs.length;i++){const g=xs[i]-xs[i-1];if(g>gap){gap=g;cut=i;}}
+    if(cut>0&&gap>Math.max(22,(xs[xs.length-1]-xs[0])*.12)){
+      firstX=xs.slice(0,cut).reduce((a,b)=>a+b,0)/(cut);
+      lastX=xs.slice(cut).reduce((a,b)=>a+b,0)/(xs.length-cut);
+    }
+  }
+  const rows=[];
   lines.forEach((line,idx)=>{
     if(line===header)return;
-    const ws=line.words.slice().sort((a,b)=>b.bbox.x0-a.bbox.x0),textWords=ws.filter(w=>!/^\d{1,4}$/.test(String(w.text).trim())&&!/^[-|:؛،.]+$/.test(String(w.text).trim()));
-    if(!textWords.length)return;
+    const ws=line.words.slice().sort((a,b)=>center(b)-center(a));
+    const names=ws.filter(w=>!/^\d{1,4}$/.test(String(w.text).trim())&&!/^(رقم|اللقب|الاسم|الجنس|تاريخ)$/.test(norm(w))&&!/^[-|:؛،.]+$/.test(String(w.text).trim()));
+    if(!names.length)return;
     let last='',first='',birth='',sex='';
-    ws.forEach(w=>{const t=String(w.text||'').trim();if(/^(ذكر|أنثى|انثى|ولد|بنت|m|f|male|female)$/i.test(t))sex+=' '+t;const dm=t.match(/\d{1,2}[/.\\-]\d{1,2}[/.\\-]\d{2,4}/);if(dm)birth+=' '+dm[0];});
-    if(lastX!==null&&firstX!==null){textWords.forEach(w=>{const x=(w.bbox.x0+w.bbox.x1)/2;if(Math.abs(x-lastX)<=Math.abs(x-firstX))last+=' '+w.text;else first+=' '+w.text;});}
-    else{
-      const clusters=[];
-      textWords.forEach(w=>{const x0=w.bbox.x0,x1=w.bbox.x1;let cl=clusters.find(q=>Math.min(Math.abs(x1-q.minX),Math.abs(x0-q.maxX),Math.abs(x0-q.minX))<Math.max(18,lineH*1.05));if(!cl){cl={words:[],minX:x0,maxX:x1};clusters.push(cl);}cl.words.push(w);cl.minX=Math.min(cl.minX,x0);cl.maxX=Math.max(cl.maxX,x1);});
-      clusters.sort((a,b)=>b.maxX-a.maxX);
-      if(clusters.length>=2){last=clusters[0].words.sort((a,b)=>b.bbox.x0-a.bbox.x0).map(w=>w.text).join(' ');first=clusters.slice(1).sort((a,b)=>a.maxX-b.maxX).map(q=>q.words.sort((a,b)=>b.bbox.x0-a.bbox.x0).map(w=>w.text).join(' ')).join(' ');}
-      else{const t=textWords.map(w=>w.text);if(t.length>=2){last=t[0];first=t.slice(1).join(' ');}}
+    ws.forEach(w=>{
+      const t=String(w.text||'').trim();
+      if(/^(ذكر|أنثى|انثى|ولد|بنت|m|f|male|female)$/i.test(t))sex+=' '+t;
+      const d=t.match(/\d{1,2}[/.\\-]\d{1,2}[/.\\-]\d{2,4}/);if(d)birth+=' '+d[0];
+    });
+    if(lastX!==null&&firstX!==null&&Math.abs(lastX-firstX)>10){
+      names.forEach(w=>{
+        const x=center(w);
+        // Right-to-left table: header positions determine the two name columns.
+        if(Math.abs(x-lastX)<=Math.abs(x-firstX))last+=' '+w.text;
+        else first+=' '+w.text;
+      });
+    }else{
+      // No reliable column anchors: preserve the whole line in one field for human correction.
+      last=names.map(w=>w.text).join(' ');
     }
-    last=last.trim();first=first.trim();if(!last&&!first)return;
+    last=last.trim();first=first.trim();
+    if(!last&&!first)return;
     if(/^(اللقب|الاسم|رقم|الجنس|تاريخ)$/.test(siNorm(last+' '+first)))return;
-    result.push(siRow(last,first,birth,sex,filename+' — صفحة '+page+' — سطر '+(idx+1)));
+    const confidence=names.reduce((n,w)=>n+(Number(w.confidence)||0),0)/names.length;
+    const row=siRow(last,first,birth,sex,filename+' — صفحة '+page+' — سطر '+(idx+1));
+    row.confidence=Math.round(confidence);
+    row.needsReview=!first||!last||confidence<55;
+    rows.push(row);
   });
-  if(result.length)return result;
-  return String(data.text||'').split(/\r?\n/).map((line,i)=>{const s=line.trim().replace(/^\d{1,4}[.)、-]?\s*/,'');const t=s.split(/\s+/).filter(Boolean);if(t.length<2||/اللقب|الاسم|رقم|الجنس/.test(siNorm(s)))return null;return siRow(t[0],t.slice(1).join(' '),'','',filename+' — صفحة '+page+' — سطر '+(i+1));}).filter(Boolean);
+  return rows;
 }
 async function processStudentListImport(){
   const files=[...Array.from(($('si_files')&&$('si_files').files)||[]),...Array.from(($('si_camera')&&$('si_camera').files)||[])];
@@ -197,7 +239,7 @@ function studentListPreviewHtml(){
       '<td><input class="wide" value="'+esc(r.first_name)+'" onchange="siEdit('+i+',\'first_name\',this.value)"></td>'+
       '<td><input type="date" value="'+esc(r.birth_date)+'" onchange="siEdit('+i+',\'birth_date\',this.value)"></td>'+
       '<td><select onchange="siEdit('+i+',\'sex\',this.value)"><option value="">غير محدد</option><option '+(r.sex==='ذكر'?'selected':'')+'>ذكر</option><option '+(r.sex==='أنثى'?'selected':'')+'>أنثى</option></select></td>'+
-      '<td><span class="gi-source">'+esc(r.source)+(r.duplicate?' — اسم مكرر، تحقق منه':'')+'</span></td>'+
+      '<td><span class="gi-source">'+esc(r.source)+(r.duplicate?' — اسم مكرر، تحقق منه':'')+(r.needsReview?' — يحتاج مراجعة':'')+'</span></td>'+
       '<td><button class="btn danger sm" onclick="siRemove('+i+')">حذف</button></td></tr>';
   });
   out+='</table></div><div class="row" style="margin-top:12px"><button class="btn" onclick="saveStudentListImport()">حفظ التلاميذ المعتمدين</button><button class="btn ghost" onclick="S.studentImport.rows=[];S.studentImport.status=\'تم إلغاء المعاينة.\';render()">إلغاء المعاينة</button></div><p class="note">تاريخ الميلاد والجنس مطلوبان في قاعدة البيانات الحالية؛ أكمل الحقول الناقصة قبل الحفظ. الأسماء المتشابهة لا تُدمج تلقائيًا.</p></div>';
