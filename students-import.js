@@ -90,14 +90,19 @@ async function siReadExcel(file){
   });
   return rows;
 }
+function siEnhanceCanvas(source){
+  const scale=Math.min(2.5,3200/Math.max(source.width,source.height));
+  const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0,canvas.width,canvas.height);
+  const im=ctx.getImageData(0,0,canvas.width,canvas.height),d=im.data;let total=0;for(let i=0;i<d.length;i+=16)total+=(d[i]+d[i+1]+d[i+2])/3;
+  const dark=total/(d.length/16)<118;
+  for(let i=0;i<d.length;i+=4){let y=.299*d[i]+.587*d[i+1]+.114*d[i+2];if(dark)y=255-y;y=y<128?Math.max(0,y*.72):Math.min(255,128+(y-128)*1.35);d[i]=d[i+1]=d[i+2]=y;}
+  ctx.putImageData(im,0,0);return canvas;
+}
 async function siCanvasFromImage(file){
   const url=URL.createObjectURL(file);
-  try{
-    const img=new Image();
-    await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(new Error('تعذر فتح الصورة '+file.name));img.src=url;});
-    const scale=Math.min(2,2800/Math.max(img.naturalWidth,img.naturalHeight));
-    const canvas=document.createElement('canvas');canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(img.naturalHeight*scale);
-    const ctx=canvas.getContext('2d');ctx.filter='grayscale(1) contrast(1.15)';ctx.drawImage(img,0,0,canvas.width,canvas.height);ctx.filter='none';return canvas;
+  try{const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(new Error('تعذر فتح الصورة '+file.name));img.src=url;});
+    const source=document.createElement('canvas');source.width=img.naturalWidth;source.height=img.naturalHeight;source.getContext('2d').drawImage(img,0,0);return siEnhanceCanvas(source);
   }finally{URL.revokeObjectURL(url);}
 }
 async function siPdfCanvases(file){
@@ -113,52 +118,38 @@ async function siPdfCanvases(file){
   return out;
 }
 function siOcrRows(data,filename,page){
-  const words=(data.words||[]).filter(w=>String(w.text||'').trim()&&w.confidence>15);
-  if(!words.length) return [];
-  const heights=words.map(w=>Math.max(8,(w.bbox.y1-w.bbox.y0))).sort((a,b)=>a-b);
-  const lineH=heights[Math.floor(heights.length/2)]||18;
-  const sorted=words.slice().sort((a,b)=>((a.bbox.y0+a.bbox.y1)-(b.bbox.y0+b.bbox.y1))||b.bbox.x0-a.bbox.x0);
-  const lines=[];
-  sorted.forEach(w=>{
-    const y=(w.bbox.y0+w.bbox.y1)/2;
-    let line=lines.find(l=>Math.abs(l.y-y)<lineH*.72);
-    if(!line){line={y,words:[]};lines.push(line);}line.words.push(w);
+  const words=(data.words||[]).filter(w=>String(w.text||'').trim()&&(!Number.isFinite(w.confidence)||w.confidence>8)&&w.bbox);
+  const median=a=>{if(!a.length)return 18;const s=a.slice().sort((x,y)=>x-y);return s[Math.floor(s.length/2)];};
+  const lineH=median(words.map(w=>Math.max(8,w.bbox.y1-w.bbox.y0))),lines=[];
+  words.slice().sort((a,b)=>((a.bbox.y0+a.bbox.y1)-(b.bbox.y0+b.bbox.y1))||b.bbox.x0-a.bbox.x0).forEach(w=>{
+    const y=(w.bbox.y0+w.bbox.y1)/2;let line=lines.filter(l=>Math.abs(l.y-y)<lineH*1.15).sort((a,b)=>Math.abs(a.y-y)-Math.abs(b.y-y))[0];
+    if(!line){line={y,words:[]};lines.push(line);}line.words.push(w);line.y=line.words.reduce((n,q)=>n+(q.bbox.y0+q.bbox.y1)/2,0)/line.words.length;
   });
   lines.sort((a,b)=>a.y-b.y);
   const header=lines.find(l=>l.words.some(w=>/اللقب|surname|nom/i.test(w.text))&&l.words.some(w=>/الاسم|prenom|prénom|first/i.test(w.text)));
-  let lastX=null,firstX=null,birthX=null,sexX=null;
-  if(header){
-    header.words.forEach(w=>{
-      const t=siNorm(w.text),x=(w.bbox.x0+w.bbox.x1)/2;
-      if(/اللقب|surname|nom/.test(t))lastX=x;
-      if(/الاسم|prenom|first/.test(t))firstX=x;
-      if(/تاريخ|naissance|birth/.test(t))birthX=x;
-      if(/الجنس|sexe|sex/.test(t))sexX=x;
-    });
-  }
-  const rows=[];
+  let lastX=null,firstX=null;
+  if(header)header.words.forEach(w=>{const t=siNorm(w.text),x=(w.bbox.x0+w.bbox.x1)/2;if(/اللقب|surname|nom/.test(t))lastX=x;if(/الاسم|prenom|first/.test(t))firstX=x;});
+  const result=[];
   lines.forEach((line,idx)=>{
     if(line===header)return;
-    const parts={last:[],first:[],birth:[],sex:[],all:[]};
-    line.words.sort((a,b)=>b.bbox.x0-a.bbox.x0).forEach(w=>{
-      const t=String(w.text||'').trim(),x=(w.bbox.x0+w.bbox.x1)/2;
-      if(/^(ذكر|أنثى|انثى|ولد|بنت|m|f)$/i.test(t)){parts.sex.push(t);return;}
-      if(/\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/.test(t)){parts.birth.push(t);return;}
-      if(lastX!==null&&firstX!==null){
-        const dl=Math.abs(x-lastX),df=Math.abs(x-firstX);
-        (dl<=df?parts.last:parts.first).push(t);
-      }else parts.all.push(t);
-    });
-    let last=parts.last.join(' '),first=parts.first.join(' ');
-    if(!last&&!first&&parts.all.length){
-      const tokens=parts.all.filter(t=>!/^(\d+|[|:؛،.-]+)$/.test(t));
-      if(tokens.length>=2){last=tokens[0];first=tokens.slice(1).join(' ');}
+    const ws=line.words.slice().sort((a,b)=>b.bbox.x0-a.bbox.x0),textWords=ws.filter(w=>!/^\d{1,4}$/.test(String(w.text).trim())&&!/^[-|:؛،.]+$/.test(String(w.text).trim()));
+    if(!textWords.length)return;
+    let last='',first='',birth='',sex='';
+    ws.forEach(w=>{const t=String(w.text||'').trim();if(/^(ذكر|أنثى|انثى|ولد|بنت|m|f|male|female)$/i.test(t))sex+=' '+t;const dm=t.match(/\d{1,2}[/.\\-]\d{1,2}[/.\\-]\d{2,4}/);if(dm)birth+=' '+dm[0];});
+    if(lastX!==null&&firstX!==null){textWords.forEach(w=>{const x=(w.bbox.x0+w.bbox.x1)/2;if(Math.abs(x-lastX)<=Math.abs(x-firstX))last+=' '+w.text;else first+=' '+w.text;});}
+    else{
+      const clusters=[];
+      textWords.forEach(w=>{const x0=w.bbox.x0,x1=w.bbox.x1;let cl=clusters.find(q=>Math.min(Math.abs(x1-q.minX),Math.abs(x0-q.maxX),Math.abs(x0-q.minX))<Math.max(18,lineH*1.05));if(!cl){cl={words:[],minX:x0,maxX:x1};clusters.push(cl);}cl.words.push(w);cl.minX=Math.min(cl.minX,x0);cl.maxX=Math.max(cl.maxX,x1);});
+      clusters.sort((a,b)=>b.maxX-a.maxX);
+      if(clusters.length>=2){last=clusters[0].words.sort((a,b)=>b.bbox.x0-a.bbox.x0).map(w=>w.text).join(' ');first=clusters.slice(1).sort((a,b)=>a.maxX-b.maxX).map(q=>q.words.sort((a,b)=>b.bbox.x0-a.bbox.x0).map(w=>w.text).join(' ')).join(' ');}
+      else{const t=textWords.map(w=>w.text);if(t.length>=2){last=t[0];first=t.slice(1).join(' ');}}
     }
-    if(!last&&!first)return;
+    last=last.trim();first=first.trim();if(!last&&!first)return;
     if(/^(اللقب|الاسم|رقم|الجنس|تاريخ)$/.test(siNorm(last+' '+first)))return;
-    rows.push(siRow(last,first,parts.birth.join(' '),parts.sex.join(' '),filename+' — صفحة '+page+' — سطر '+(idx+1)));
+    result.push(siRow(last,first,birth,sex,filename+' — صفحة '+page+' — سطر '+(idx+1)));
   });
-  return rows;
+  if(result.length)return result;
+  return String(data.text||'').split(/\r?\n/).map((line,i)=>{const s=line.trim().replace(/^\d{1,4}[.)、-]?\s*/,'');const t=s.split(/\s+/).filter(Boolean);if(t.length<2||/اللقب|الاسم|رقم|الجنس/.test(siNorm(s)))return null;return siRow(t[0],t.slice(1).join(' '),'','',filename+' — صفحة '+page+' — سطر '+(i+1));}).filter(Boolean);
 }
 async function processStudentListImport(){
   const files=[...Array.from(($('si_files')&&$('si_files').files)||[]),...Array.from(($('si_camera')&&$('si_camera').files)||[])];
@@ -176,12 +167,12 @@ async function processStudentListImport(){
       if(ext==='pdf'||file.type==='application/pdf'){
         const pages=await siPdfCanvases(file);
         if(!worker)worker=await Tesseract.createWorker('ara+fra+eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/worker.min.js',langPath:'https://tessdata.projectnaptha.com/4.0.0'});
-        await worker.setParameters({preserve_interword_spaces:'1'});
+        await worker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6',user_defined_dpi:'300'});
         for(const item of pages){const result=await worker.recognize(item.canvas);collected.push(...siOcrRows(result.data,file.name,item.page));item.canvas.width=1;item.canvas.height=1;}
       }else if(file.type.startsWith('image/')){
         const canvas=await siCanvasFromImage(file);
         if(!worker)worker=await Tesseract.createWorker('ara+fra+eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/worker.min.js',langPath:'https://tessdata.projectnaptha.com/4.0.0'});
-        await worker.setParameters({preserve_interword_spaces:'1'});
+        await worker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'6',user_defined_dpi:'300'});
         const result=await worker.recognize(canvas);collected.push(...siOcrRows(result.data,file.name,1));canvas.width=1;canvas.height=1;
       }else throw new Error('نوع الملف غير مدعوم: '+file.name);
     }
