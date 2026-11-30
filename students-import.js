@@ -201,18 +201,18 @@ function studentListPreviewHtml(){
   const rows=S.studentImport.rows;
   let out='<div style="margin-top:14px"><div class="row sb"><b>معاينة التلاميذ ('+rows.length+')</b><span class="note">يمكنك تعديل البيانات أو حذف أي صف.</span></div><div class="tw gi-preview"><table><tr><th>اعتماد</th><th>اللقب</th><th>الاسم</th><th>تاريخ الميلاد</th><th>الجنس</th><th>المصدر والتنبيه</th><th></th></tr>';
   rows.forEach((r,i)=>{
-    out+='<tr class="'+(r.duplicate?'gi-row-low':'')+'"><td><input class="gi-check" type="checkbox" '+(r.selected?'checked':'')+' onchange="siEdit('+i+',\\'selected\\',this.checked)"></td>'+
-      '<td><input class="wide" value="'+esc(r.last_name)+'" onchange="siEdit('+i+',\\'last_name\\',this.value)"></td>'+
-      '<td><input class="wide" value="'+esc(r.first_name)+'" onchange="siEdit('+i+',\\'first_name\\',this.value)"></td>'+
-      '<td><input type="date" value="'+esc(r.birth_date)+'" onchange="siEdit('+i+',\\'birth_date\\',this.value)"></td>'+
-      '<td><select onchange="siEdit('+i+',\\'sex\\',this.value)"><option value="">غير محدد</option><option '+(r.sex==='ذكر'?'selected':'')+'>ذكر</option><option '+(r.sex==='أنثى'?'selected':'')+'>أنثى</option></select></td>'+
+    out+='<tr class="'+(r.duplicate?'gi-row-low':'')+'"><td><input class="gi-check" type="checkbox" '+(r.selected?'checked':'')+' onchange="siEdit('+i+',\'selected\',this.checked)"></td>'+
+      '<td><input class="wide" value="'+esc(r.last_name)+'" onchange="siEdit('+i+',\'last_name\',this.value)"></td>'+
+      '<td><input class="wide" value="'+esc(r.first_name)+'" onchange="siEdit('+i+',\'first_name\',this.value)"></td>'+
+      '<td><input type="date" value="'+esc(r.birth_date)+'" onchange="siEdit('+i+',\'birth_date\',this.value)"></td>'+
+      '<td><select onchange="siEdit('+i+',\'sex\',this.value)"><option value="">غير محدد</option><option '+(r.sex==='ذكر'?'selected':'')+'>ذكر</option><option '+(r.sex==='أنثى'?'selected':'')+'>أنثى</option></select></td>'+
       '<td><span class="gi-source">'+esc(r.source)+(r.duplicate?' — اسم مكرر، تحقق منه':'')+'</span></td>'+
       '<td><button class="btn danger sm" onclick="siRemove('+i+')">حذف</button></td></tr>';
   });
   out+='</table></div><div class="row" style="margin-top:12px"><button class="btn" onclick="saveStudentListImport()">حفظ التلاميذ المعتمدين</button><button class="btn ghost" onclick="S.studentImport.rows=[];S.studentImport.status=\'تم إلغاء المعاينة.\';render()">إلغاء المعاينة</button></div><p class="note">تاريخ الميلاد والجنس مطلوبان في قاعدة البيانات الحالية؛ أكمل الحقول الناقصة قبل الحفظ. الأسماء المتشابهة لا تُدمج تلقائيًا.</p></div>';
   return out;
 }
-function siEdit(i,k,v){const r=S.studentImport.rows[i];if(!r)return;r[k]=k==='birth_date'?v:k==='selected'?!!v:k==='sex'?v:String(v);}
+function siEdit(i,k,v){const r=S.studentImport.rows[i];if(!r)return;r[k]=k==='birth_date'?v:k==='selected'?!!v:k==='sex'?v:String(v);if(k==='last_name'||k==='first_name'){const g=curG();const key=siNorm(r.last_name)+'|'+siNorm(r.first_name);r.duplicate=S.students.some(s=>s.group_id===g.id&&siNorm(s.last_name)+'|'+siNorm(s.first_name)===key)||S.studentImport.rows.some((x,j)=>j!==i&&siNorm(x.last_name)+'|'+siNorm(x.first_name)===key);}}
 function siRemove(i){S.studentImport.rows.splice(i,1);render();}
 async function saveStudentListImport(){
   const g=curG();if(!g)return say('اختر فوجًا أولًا.',false);
